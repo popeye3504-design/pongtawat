@@ -7,6 +7,7 @@ import { SamplesView } from './components/SamplesView.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 import type { DetectionSample } from './data/samplesAndCriteria.ts';
 import type { AIDetectionConfig, AIDetectionReport } from './types/research.ts';
+import { fetchNdjsonStream } from './utils/safeFetch.ts';
 
 const HISTORY_STORAGE_KEY = 'researchlens_ai_detect_history_v1';
 
@@ -84,18 +85,15 @@ export default function App() {
               inputMode: usedMode,
             };
 
-      const res = await fetch('/api/detect/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const report = await fetchNdjsonStream<AIDetectionReport>(
+        '/api/detect/analyze',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'เกิดข้อผิดพลาดระหว่างการตรวจจับ AI');
-      }
-
-      const report = data.report as AIDetectionReport;
       setHistory((prev) => [report, ...prev.filter((r) => r.id !== report.id)].slice(0, 30));
       setActiveReport(report);
       setActiveTab('detect');

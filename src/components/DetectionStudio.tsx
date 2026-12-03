@@ -107,8 +107,8 @@ export function DetectionStudio({
       return;
     }
 
-    if (file.size > 16 * 1024 * 1024) {
-      setFileError('ขนาดไฟล์ต้องไม่เกิน 16 MB');
+    if (file.size > 10 * 1024 * 1024) {
+      setFileError('ขนาดไฟล์ต้องไม่เกิน 10 MB');
       return;
     }
 
@@ -289,7 +289,7 @@ export function DetectionStudio({
                       ลากไฟล์งานวิจัยมาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
                     </p>
                     <p className="text-xs text-slate-500">
-                      รองรับ .PDF, .DOCX, .TXT และ .MD (ขนาดไม่เกิน 16 MB)
+                      รองรับ .PDF, .DOCX, .TXT และ .MD (ขนาดไม่เกิน 10 MB)
                     </p>
                   </div>
                 </div>

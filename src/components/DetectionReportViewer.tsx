@@ -23,6 +23,7 @@ import {
   downloadDetectionReport,
   formatDetectionReportAsMarkdown,
 } from '../utils/exportReport.ts';
+import { safeFetchJson } from '../utils/safeFetch.ts';
 
 interface DetectionReportViewerProps {
   report: AIDetectionReport;
@@ -145,7 +146,9 @@ export function DetectionReportViewer({
     setVerifyError(null);
 
     try {
-      const res = await fetch('/api/detect/verify-citations', {
+      const data = await safeFetchJson<{
+        verification: AIDetectionReport['citationVerification'];
+      }>('/api/detect/verify-citations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -153,10 +156,6 @@ export function DetectionReportViewer({
           reportLanguage: report.reportLanguage,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'ไม่สามารถตรวจค้นแหล่งอ้างอิงได้');
-      }
       onUpdateReport({
         ...report,
         citationVerification: data.verification,
@@ -185,7 +184,7 @@ export function DetectionReportViewer({
     setFollowupError(null);
 
     try {
-      const res = await fetch('/api/detect/followup', {
+      const data = await safeFetchJson<{ answer: string }>('/api/detect/followup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -194,10 +193,6 @@ export function DetectionReportViewer({
           question: q,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'ไม่สามารถส่งคำถามได้');
-      }
       const assistantMsg: FollowupMessage = {
         id: `msg_${Date.now()}_a`,
         role: 'assistant',

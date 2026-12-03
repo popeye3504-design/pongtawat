@@ -97,6 +97,15 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 app.post('/api/detect/analyze', async (req, res) => {
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let streamStarted = false;
+
+  const sendEvent = (obj: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(`${JSON.stringify(obj)}\n`);
+    }
+  };
+
   try {
     const body = req.body as DetectRequestBody;
     if (!body || !body.config) {
@@ -202,22 +211,35 @@ Forensic Analysis Protocol (Inspect 4 Pillars):
 Crucial Fairness & Precision Rules:
 - Be segment-aware! A paper may have an AI-polished Introduction/Conclusion wrapped around genuine human Methodology/Results ("mixed_ai_assisted"). Reflect this accurately in both the overall verdict and the passage-by-passage breakdown.
 - Estimate "aiLikelihoodPercent" (0-100) as the proportion of the manuscript generated or heavily rewritten by AI (so 100 - aiLikelihoodPercent represents human authorship), and keep it mathematically consistent with the passage-level aiProbability estimates across the sections.
+- Keep "passages" focused on the 4–7 most representative sections/passages (concise excerpts up to 280 chars) and keep "manuscriptDigest" concise (150–250 words) for fast, responsive evaluation.
 - Quote exact verbatim excerpts from the manuscript in every passage item.
 - Generate 4 sharp, practical **Oral Defense Verification Questions** that an advisor/committee member can ask the author in person to verify genuine authorship of the flagged sections.
 - ${outputLangInstruction}`;
 
     const promptText = pdfPart
       ? `Analyze the attached PDF research manuscript for signs of AI generation, AI-assisted paraphrasing, empirical vagueness, or fabricated citations. Return the structured JSON forensic report.`
-      : `Analyze the following research manuscript for signs of AI generation, AI-assisted paraphrasing, empirical vagueness, or fabricated citations. Return the structured JSON forensic report.\n\n--- MANUSCRIPT START ---\n${extractedText.slice(0, 120000)}\n--- MANUSCRIPT END ---`;
+      : `Analyze the following research manuscript for signs of AI generation, AI-assisted paraphrasing, empirical vagueness, or fabricated citations. Return the structured JSON forensic report.\n\n--- MANUSCRIPT START ---\n${extractedText.slice(0, 90000)}\n--- MANUSCRIPT END ---`;
 
     const contents = pdfPart ? { parts: [pdfPart, { text: promptText }] } : promptText;
+
+    // Start NDJSON stream with periodic heartbeats so reverse proxies never timeout
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    streamStarted = true;
+
+    sendEvent({ type: 'progress', stage: 'กำลังวิเคราะห์โครงสร้างภาษาและสัญญาณ AI...' });
+    heartbeatTimer = setInterval(() => {
+      sendEvent({ type: 'heartbeat' });
+    }, 4000);
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents,
       config: {
         systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -441,10 +463,25 @@ Crucial Fairness & Precision Rules:
       manuscriptDigest: parsed.manuscriptDigest || extractedText.slice(0, 4000),
     };
 
-    res.json({ report });
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+
+    sendEvent({ type: 'result', report });
+    res.end();
   } catch (err) {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
     const formatted = formatGeminiError(err);
-    res.status(formatted.status).json({ error: formatted.message });
+    if (streamStarted) {
+      sendEvent({ type: 'error', error: formatted.message });
+      res.end();
+    } else {
+      res.status(formatted.status).json({ error: formatted.message });
+    }
   }
 });
 
@@ -585,6 +622,21 @@ Be transparent about uncertainty: linguistic forensics provides strong indicator
     res.status(formatted.status).json({ error: formatted.message });
   }
 });
+
+app.use(
+  (
+    err: Error & { type?: string; status?: number },
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    if (err.type === 'entity.too.large' || err.status === 413) {
+      res.status(413).json({ error: 'ขนาดไฟล์หรือเนื้อหาใหญ่เกินขีดจำกัด (แนะนำไม่เกิน 10 MB)' });
+      return;
+    }
+    res.status(err.status || 500).json({ error: err.message || 'เกิดข้อผิดพลาดบนเซิร์ฟเวอร์' });
+  }
+);
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
